@@ -2,10 +2,41 @@ import React from 'react';
 import { renderInlineMarkdown, type GuideLinkRenderer } from './renderInlineMarkdown';
 
 const HEADING = /^#{1,6} (.*)$/;
+/** A GFM table's delimiter row: `|---|:--:|` (outer pipes optional). */
+const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** Splits a table row into cells: outer pipes dropped, `\|` kept as a literal
+ *  pipe, and a pipe inside backticks left in its code span. */
+function tableCells(row: string): string[] {
+  const s = row.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
+  const cells: string[] = [];
+  let cell = '';
+  let inCode = false;
+  for (let k = 0; k < s.length; k++) {
+    const c = s[k];
+    if (c === '\\' && s[k + 1] === '|') { cell += '|'; k++; continue; }
+    if (c === '`') inCode = !inCode;
+    if (c === '|' && !inCode) { cells.push(cell.trim()); cell = ''; continue; }
+    cell += c;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+/** A table starts at a `|` row followed by a delimiter row with as many cells. */
+function startsTable(lines: string[], i: number): boolean {
+  const head = lines[i];
+  const delim = lines[i + 1];
+  return (
+    head !== undefined && delim !== undefined &&
+    head.trimStart().startsWith('|') && TABLE_DELIMITER.test(delim) &&
+    tableCells(head).length === tableCells(delim).length
+  );
+}
 
 /**
  * Renders a block of markdown-ish prose (paragraphs, `#` to `######` headings, `- `/`* `
- * bullet lists, and `> [!NOTE|IMPORTANT|WARNING]` callouts) into React nodes,
+ * bullet lists, GFM `|` tables, and `> [!NOTE|IMPORTANT|WARNING]` callouts) into React nodes,
  * with inline markdown (bold/italic/code/links) handled per-line via
  * {@link renderInlineMarkdown}.
  *
@@ -106,6 +137,50 @@ export function renderMarkdownProse(
       continue;
     }
 
+    // Table (GFM): header row, delimiter row, then `|` rows until a line that
+    // isn't one. Short rows are padded, long rows cut to the header's width.
+    if (startsTable(lines, i)) {
+      const header = tableCells(line);
+      const align = tableCells(lines[i + 1]).map((d) =>
+        d.startsWith(':') && d.endsWith(':') ? 'center' : d.endsWith(':') ? 'right' : 'left',
+      ) as Array<'left' | 'center' | 'right'>;
+      const rows: string[][] = [];
+      let j = i + 2;
+      while (j < lines.length && lines[j].trimStart().startsWith('|')) {
+        const cells = tableCells(lines[j]);
+        rows.push(header.map((_, ci) => cells[ci] ?? ''));
+        j++;
+      }
+      nodes.push(
+        <div key={key++} className="my-2 overflow-x-auto">
+          <table className={`w-full border-collapse text-[12px] ${bodyText}`}>
+            <thead>
+              <tr>
+                {header.map((h, ci) => (
+                  <th key={ci} style={{ textAlign: align[ci] }} className="border-b border-border px-2 py-1 font-semibold text-foreground [overflow-wrap:break-word]">
+                    {inline(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, ri) => (
+                <tr key={ri} className="border-b border-border/50 last:border-b-0">
+                  {r.map((c, ci) => (
+                    <td key={ci} style={{ textAlign: align[ci] }} className="px-2 py-1 align-top leading-relaxed [overflow-wrap:anywhere]">
+                      {inline(c)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      i = j;
+      continue;
+    }
+
     // Bullet list
     if (line.match(/^[-*] /)) {
       const bullets: string[] = [line.slice(2)];
@@ -136,7 +211,8 @@ export function renderMarkdownProse(
       !HEADING.test(lines[j]) &&
       !lines[j].match(/^[-*] /) &&
       !lines[j].match(/^>\s*\[!/) &&
-      !lines[j].trimStart().startsWith('```')
+      !lines[j].trimStart().startsWith('```') &&
+      !startsTable(lines, j)
     ) {
       paraLines.push(lines[j]);
       j++;

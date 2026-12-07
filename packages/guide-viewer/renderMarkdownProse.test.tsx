@@ -78,3 +78,42 @@ describe("renderMarkdownProse", () => {
     }
   });
 });
+
+describe("renderMarkdownProse tables", () => {
+  const cellsOf = (table: unknown, part: "thead" | "tbody") => {
+    const t = (isElement(table) ? (table.props.children as El) : null)!;
+    const sections = t.props.children as El[];
+    const sec = sections.find((s) => s.type === part)!;
+    const rows = ([] as El[]).concat(sec.props.children as El[]).flat() as El[];
+    return rows.map((r) => (r.props.children as unknown[]).map(textOf));
+  };
+
+  it("renders a GFM table with inline markdown in its cells", () => {
+    const nodes = renderMarkdownProse(
+      "| Kind | Changes needed? | Where |\n|---|---|---|\n| Docs | **YES (3)** | `doc/a.md` |\n| Skills | **NO** | checked `x` |",
+    );
+    expect(nodes).toHaveLength(1);
+    expect(cellsOf(nodes[0], "thead")).toEqual([["Kind", "Changes needed?", "Where"]]);
+    expect(cellsOf(nodes[0], "tbody")).toEqual([
+      ["Docs", "YES (3)", "doc/a.md"],
+      ["Skills", "NO", "checked x"],
+    ]);
+  });
+
+  it("ends the paragraph above a table and keeps the paragraph after it", () => {
+    const nodes = renderMarkdownProse("Intro line\n| a | b |\n|:-|-:|\n| 1 | 2 |\nAfter.");
+    expect(nodes.map((n) => isElement(n) && n.type)).toEqual(["p", "div", "p"]);
+    expect(textOf(nodes[2])).toBe("After.");
+  });
+
+  it("keeps escaped pipes and pipes in code inside one cell, and pads short rows", () => {
+    const nodes = renderMarkdownProse("| a | b |\n|---|---|\n| x \\| y | `p|q` |\n| only |");
+    expect(cellsOf(nodes[0], "tbody")).toEqual([["x | y", "p|q"], ["only", ""]]);
+  });
+
+  it("leaves pipes without a delimiter row as a paragraph", () => {
+    const nodes = renderMarkdownProse("| not | a table |\n| still | prose |");
+    expect(nodes).toHaveLength(1);
+    expect(isElement(nodes[0]) && nodes[0].type).toBe("p");
+  });
+});
