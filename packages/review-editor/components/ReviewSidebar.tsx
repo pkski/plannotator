@@ -8,6 +8,7 @@ import { useDismissablePopover } from '@plannotator/ui/hooks/useDismissablePopov
 import { CommentMeta } from './CommentMeta';
 import { EditorAnnotationCard } from '@plannotator/ui/components/EditorAnnotationCard';
 import { CommentActions } from './CommentActions';
+import { sendableAsThread, useLiveCommentSender } from '../live/commentTags';
 import { commentCopyText } from '../utils/annotationDisplay';
 import { HighlightedCode } from './HighlightedCode';
 import { fileHighlightLanguage } from '../utils/highlightLanguage';
@@ -250,6 +251,41 @@ const GeneralCommentComposer: React.FC<{
 
 const SCOPE_ORDER = { general: 0, file: 1, line: 2 } as const;
 
+/** Where on the guide a comment sits, as the card's chip says it: "Overview", "Chapter 2", "Chapter 2 diagram". */
+function guidePlaceChip(prose: NonNullable<CodeAnnotation['guideProse']>): string {
+  const where = prose.chapterIndex === undefined ? 'Overview' : `Chapter ${prose.chapterIndex + 1}`;
+  return prose.diagram ? `${where} diagram` : where;
+}
+
+/**
+ * Sends the comment to the review's agent as a live thread, from its card (the same Send the Threads tab has). Drawn
+ * only while an agent is on the review and the comment can be a thread (on the guide, a file or its lines).
+ */
+const SendAsThreadButton: React.FC<{ annotation: CodeAnnotation }> = ({ annotation }) => {
+  const send = useLiveCommentSender();
+  const [state, setState] = useState<'idle' | 'sending' | 'failed'>('idle');
+  if (!send || !sendableAsThread(annotation)) return null;
+  return (
+    <div className="mt-1.5 flex items-center gap-2">
+      <button
+        type="button"
+        data-send-as-thread={annotation.id}
+        disabled={state === 'sending'}
+        className="text-xs px-2 py-0.5 rounded bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50"
+        title="Send to the review's agent: it becomes a thread here, and the agent answers in it"
+        onClick={(e) => {
+          e.stopPropagation();
+          setState('sending');
+          send(annotation).then(() => setState('idle'), () => setState('failed'));
+        }}
+      >
+        {state === 'sending' ? 'Sending…' : 'Send as thread'}
+      </button>
+      {state === 'failed' ? <span className="text-xs text-muted-foreground">Not sent: see the Threads tab.</span> : null}
+    </div>
+  );
+};
+
 /** The rendered words a comment was made on: in a Markdown preview, or in a guide's prose. */
 function quotedText(annotation: CodeAnnotation): string | undefined {
   return (annotation.markdownPreview ?? annotation.guideProse)?.originalText;
@@ -442,8 +478,8 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
                 flow · {annotation.callFlowTargets.length} {annotation.callFlowTargets.length === 1 ? 'step' : 'steps'}
               </span>
             ) : isGeneralScope ? (
-              <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary">
-                global
+              <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary" data-comment-place={annotation.guideProse ? 'guide' : 'global'}>
+                {annotation.guideProse ? guidePlaceChip(annotation.guideProse) : 'global'}
               </span>
             ) : isFileScope ? (
               <span className="inline-flex items-center gap-1.5">
@@ -556,6 +592,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             selected={isSelected}
           />
         )}
+        {editingOutdated?.id !== annotation.id && <SendAsThreadButton annotation={annotation} />}
       </div>
     );
   }

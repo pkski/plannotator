@@ -11,7 +11,7 @@ import { LiveThreadsTab } from './LiveThreadsTab';
 import { PRThreadCard, prThreadPlace } from './PRThreadCard';
 import type { PRReviewThread } from '@plannotator/shared/pr-types';
 import { liveMentionSource } from './LiveComposer';
-import { setLiveCommentSource, takeCommentTags } from './commentTags';
+import { setLiveCommentSender, setLiveCommentSource, takeCommentTags } from './commentTags';
 import { liveGuideThreadDomId, type LiveGuideThreadsValue } from './guideThreads';
 
 export const LIVE_TAB_ID = 'threads';
@@ -235,6 +235,12 @@ export function useLiveReview(input: {
     setLiveCommentSource(live ? liveMentionSource(agents) : undefined);
     return () => setLiveCommentSource(undefined);
   }, [live, agents]);
+  // The Comments tab's "Send as thread": one comment, to the review's agent, as the Threads tab's Send does.
+  const canSend = live;
+  useEffect(() => {
+    setLiveCommentSender(canSend ? (comment) => actionsRef.current.sendComments([comment], '', []) : undefined);
+    return () => setLiveCommentSender(undefined);
+  }, [canSend]);
   const known = useRef<Set<string> | null>(null);
   useEffect(() => {
     const ids = new Set(input.annotations.map((a) => a.id));

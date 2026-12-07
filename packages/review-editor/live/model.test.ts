@@ -177,3 +177,15 @@ describe('a comment on the guide becomes a live thread like a line comment', () 
     expect(commentOfMessage(root)).toEqual({ filePath: '', lineStart: 0, lineEnd: 0, side: 'new', scope: 'general', text: 'Why three?', guideProse: { originalText: 'retries three times', chapterIndex: 1, chapter: 'The retry loop' } });
   });
 });
+
+describe('the Comments tab sends a comment as a thread only when the agent can take it as one', () => {
+  test('a comment on the guide, a file or its lines can; a review-wide comment or an empty one cannot', async () => {
+    const { sendableAsThread } = await import('./commentTags');
+    const base = { id: 'c', type: 'comment' as const, createdAt: 0, lineStart: 4, lineEnd: 4, side: 'new' as const, text: 'Why?' };
+    expect(sendableAsThread({ ...base, filePath: 'src/billing.ts', scope: 'line' })).toBe(true);
+    expect(sendableAsThread({ ...base, filePath: 'src/billing.ts', scope: 'file' })).toBe(true);
+    expect(sendableAsThread({ ...base, filePath: '', scope: 'general', guideProse: { originalText: 'the trick', chapterIndex: 0 } })).toBe(true);
+    expect(sendableAsThread({ ...base, filePath: '', scope: 'general' })).toBe(false);
+    expect(sendableAsThread({ ...base, filePath: 'src/billing.ts', scope: 'line', text: '  ' })).toBe(false);
+  });
+});
