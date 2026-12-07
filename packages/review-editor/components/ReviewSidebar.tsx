@@ -60,8 +60,8 @@ interface ReviewSidebarProps {
   onExplainAnnotation?: (id: string) => void;
   agentFindingSources?: ReadonlySet<string>;
   /** Edit an annotation's text from its sidebar card. Offered only on
-   *  outdated comments (#1590), which are not drawn on the diff and so have
-   *  no inline editor. */
+   *  comments with no inline editor: outdated ones (#1590), which are not
+   *  drawn on the diff, and those on the guide's text or diagrams. */
   onEditAnnotationText?: (id: string, text: string) => void;
   /** "+ Global comment": commit a durable scope:'general' review-level
    *  comment to the session (spec §3.3). When present, the affordance renders
@@ -383,8 +383,9 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
   // draft and open popover across both. Collapsing the sidebar unmounts this
   // component and discards the draft (accepted).
   const [generalComposerOpen, setGeneralComposerOpen] = useState(false);
-  // Inline editor for an outdated comment's text (the only cards editable here).
-  const [editingOutdated, setEditingOutdated] = useState<{ id: string; draft: string } | null>(null);
+  // Inline editor for the text of a comment that has no editor elsewhere
+  // (outdated, or on the guide's text or diagrams).
+  const [editingText, setEditingText] = useState<{ id: string; draft: string } | null>(null);
   const enterSavesComment = useConfigValue('enterSavesComment');
   const [generalDraft, setGeneralDraft] = useState('');
   // Available panel width for the popover clamp; the overlay presentation is
@@ -448,12 +449,12 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
 
   if (!isOpen) return null;
 
-  function saveOutdatedEdit() {
-    if (!editingOutdated) return;
-    const trimmed = editingOutdated.draft.trim();
-    const current = annotations.find((a) => a.id === editingOutdated.id);
-    if (trimmed && current && trimmed !== (current.text ?? '')) onEditAnnotationText?.(editingOutdated.id, trimmed);
-    setEditingOutdated(null);
+  function saveTextEdit() {
+    if (!editingText) return;
+    const trimmed = editingText.draft.trim();
+    const current = annotations.find((a) => a.id === editingText.id);
+    if (trimmed && current && trimmed !== (current.text ?? '')) onEditAnnotationText?.(editingText.id, trimmed);
+    setEditingText(null);
   }
 
   function renderAnnotationCard(annotation: CodeAnnotation) {
@@ -545,25 +546,25 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             {quotedText(annotation)}
           </div>
         )}
-        {editingOutdated?.id === annotation.id ? (
+        {editingText?.id === annotation.id ? (
           <div className="mt-1" onClick={(e) => e.stopPropagation()}>
             <textarea
               autoFocus
               aria-label="Edit comment"
-              value={editingOutdated.draft}
-              onChange={(e) => setEditingOutdated({ id: annotation.id, draft: e.target.value })}
+              value={editingText.draft}
+              onChange={(e) => setEditingText({ id: annotation.id, draft: e.target.value })}
               onKeyDown={(e) => {
                 if (holdsImeEscape(e)) return;
-                if (e.key === 'Escape') { e.preventDefault(); setEditingOutdated(null); }
-                else if (isCommentSubmitKey(e, enterSavesComment)) { e.preventDefault(); saveOutdatedEdit(); }
+                if (e.key === 'Escape') { e.preventDefault(); setEditingText(null); }
+                else if (isCommentSubmitKey(e, enterSavesComment)) { e.preventDefault(); saveTextEdit(); }
               }}
               className="w-full min-h-[64px] resize-y rounded border border-border bg-background p-2 text-xs leading-relaxed focus:outline-none focus:ring-1 focus:ring-primary/40"
             />
             <div className="mt-1 flex items-center justify-end gap-2">
-              <button className="text-xs px-2 py-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted" onClick={() => setEditingOutdated(null)}>
+              <button className="text-xs px-2 py-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted" onClick={() => setEditingText(null)}>
                 Cancel
               </button>
-              <button className="text-xs px-2 py-1 rounded bg-primary/15 text-primary hover:bg-primary/25" onClick={saveOutdatedEdit}>
+              <button className="text-xs px-2 py-1 rounded bg-primary/15 text-primary hover:bg-primary/25" onClick={saveTextEdit}>
                 Save
               </button>
             </div>
@@ -578,10 +579,10 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             <SuggestionPreview code={annotation.suggestedCode} originalCode={annotation.originalCode} language={fileHighlightLanguage(annotation.filePath)} />
           </div>
         )}
-        {editingOutdated?.id !== annotation.id && (
+        {editingText?.id !== annotation.id && (
           <CommentActions
-            onEdit={annotation.outdated && onEditAnnotationText
-              ? () => setEditingOutdated({ id: annotation.id, draft: annotation.text ?? '' })
+            onEdit={(annotation.outdated || annotation.guideProse) && onEditAnnotationText
+              ? () => setEditingText({ id: annotation.id, draft: annotation.text ?? '' })
               : undefined}
             onExplain={isAgentGeneratedFinding(annotation, agentFindingSources) && onExplainAnnotation
               ? () => onExplainAnnotation(annotation.id)
@@ -592,7 +593,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             selected={isSelected}
           />
         )}
-        {editingOutdated?.id !== annotation.id && <SendAsThreadButton annotation={annotation} />}
+        {editingText?.id !== annotation.id && <SendAsThreadButton annotation={annotation} />}
       </div>
     );
   }
