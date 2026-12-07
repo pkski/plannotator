@@ -90,3 +90,39 @@ describe('conversations', () => {
     expect(only!.messages.map((m) => m.id)).toEqual(['c1', 'a1', 'p1', 'a2']);
   });
 });
+
+describe('a comment on the guide instead of a line', () => {
+  test('the window may anchor on the words of a chapter or a part of its diagram; the lines are always none', () => {
+    expect(checkReviewAnchor({ file: 'ignored', side: 'old', line_start: 9, line_end: 9, guide: { part: 'text', chapter_index: 1, chapter: '  The   retry loop ', quote: ' retries three times ' } })).toEqual({
+      file: '',
+      side: 'new',
+      line_start: 0,
+      line_end: 0,
+      code: [],
+      guide: { part: 'text', chapter_index: 1, chapter: 'The retry loop', quote: 'retries three times' },
+    });
+    expect(checkReviewAnchor({ guide: { part: 'diagram', quote: '' } })).toEqual({ file: '', side: 'new', line_start: 0, line_end: 0, code: [], guide: { part: 'diagram', quote: '' } });
+    expect(() => checkReviewAnchor({ guide: { part: 'text', quote: '  ' } })).toThrow(/words selected/);
+    expect(() => checkReviewAnchor({ guide: { part: 'title', quote: 'x' } })).toThrow(/"text" or "diagram"/);
+    expect(() => checkReviewAnchor({ guide: { part: 'text', chapter_index: -1, quote: 'x' } })).toThrow(/chapter_index/);
+  });
+
+  test('the agent reads where on the guide, the words or the part, and how to answer there', () => {
+    const text = checkReviewAnchor({ guide: { part: 'text', chapter_index: 1, chapter: 'The retry loop', quote: 'retries three times' } });
+    expect(reviewAnchorBlock({ id: 'msg_1', review_anchor: text })).toBe(`(A review comment on the text of the guide's chapter 2 "The retry loop", on the words "retries three times":\nAnswer it with reply_to msg_1.)`);
+    const part = checkReviewAnchor({ guide: { part: 'diagram', chapter_index: 0, chapter: 'Flow', quote: 'Validate order' } });
+    expect(reviewAnchorBlock({ id: 'msg_2', review_anchor: part })).toBe(`(A review comment on the diagram of the guide's chapter 1 "Flow", on the part "Validate order":\nAnswer it with reply_to msg_2.)`);
+    const whole = checkReviewAnchor({ guide: { part: 'diagram', quote: '' } });
+    expect(reviewAnchorBlock({ id: 'msg_3', review_anchor: whole })).toBe(`(A review comment on the diagram of the guide's overview (the whole diagram):\nAnswer it with reply_to msg_3.)`);
+    expect(reviewAnchorNow(whole, undefined)).toEqual({ place: 'here', line_start: 0, line_end: 0 });
+  });
+
+  test('a review sent all at once lists guide comments with line comments, each by its own id', () => {
+    const block = reviewBatchBlock({ id: 'lead' }, [
+      { id: 'c1', body: 'Say why three.', review_anchor: checkReviewAnchor({ guide: { part: 'text', quote: 'three retries' } }) },
+      { id: 'c2', body: 'Check this.', review_anchor: anchor },
+    ]);
+    expect(block).toContain(`Comment c1 on the text of the guide's overview, on the words "three retries":\nSay why three.`);
+    expect(block).toContain('Comment c2 on `src/billing.ts` lines 4-5');
+  });
+});

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { Block } from '@plannotator/ui/types';
 import { isGraphvizLanguage, isMermaidLanguage } from '@plannotator/ui/components/diagramLanguages';
 import { loadDiagramEngine, peekDiagramEngine, type DiagramEngineImporter } from '../utils/diagramEngine';
-import type { DiagramEngineKind, DiagramEngineModule, DiagramEngineUrls } from '../utils/diagramEngineContract';
+import type { DiagramEngineKind, DiagramEngineModule, DiagramEngineUrls, DiagramFenceProps } from '../utils/diagramEngineContract';
 
 /** The engine a fence's language names, or null for any other block. */
 export function diagramFenceKind(block: Block): DiagramEngineKind | null {
@@ -57,6 +57,8 @@ export interface ReviewDiagramFenceProps {
   fallback: React.ReactNode;
   /** Test seam: stands in for the URL import. */
   importer?: DiagramEngineImporter;
+  /** Opt-in: comments on the diagram's parts (`DiagramFenceProps.comments`). */
+  comments?: DiagramFenceProps['comments'];
 }
 
 /**
@@ -65,11 +67,11 @@ export interface ReviewDiagramFenceProps {
  * fence on the page starts the import; until it lands the fence is code, and
  * if it fails the fence stays code with a quiet note and a Retry.
  */
-export const ReviewDiagramFence: React.FC<ReviewDiagramFenceProps> = ({ block, kind, urls, fallback, importer }) => {
+export const ReviewDiagramFence: React.FC<ReviewDiagramFenceProps> = ({ block, kind, urls, fallback, importer, comments }) => {
   const [state, retry] = useDiagramEngine(urls, importer);
   if (state.status === 'ready') {
     const { DiagramFence } = state.engine;
-    return <DiagramFence kind={kind} block={block} />;
+    return <DiagramFence kind={kind} block={block} {...(comments ? { comments } : {})} />;
   }
   return (
     <div data-review-diagram={state.status} aria-busy={state.status === 'loading' ? true : undefined}>

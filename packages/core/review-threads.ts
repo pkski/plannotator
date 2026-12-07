@@ -9,7 +9,29 @@ export interface InboxReviewAnchor {
   context_before?: string[];
   context_after?: string[];
   head?: string | null;
+  /**
+   * A comment on the review's guide instead of a diff line: the overview's or a chapter's text, or a chapter's
+   * (or the overview's) diagram. With it, `file` is empty, `side` is "new" and the lines are 0 to 0; the thread is
+   * the same live thread a line comment is (replies, resolve, delivery). Additive: an anchor without it is a line
+   * comment, as before.
+   */
+  guide?: InboxReviewGuideTarget;
 }
+
+/** Where on the guide a live review comment points (`InboxReviewAnchor.guide`). */
+export interface InboxReviewGuideTarget {
+  /** The text of the overview or a chapter, or a diagram. */
+  part: 'text' | 'diagram';
+  /** The chapter, 0-based in reading order; absent: the guide's overview. */
+  chapter_index?: number;
+  /** That chapter's title, for the agent and the lists. */
+  chapter?: string;
+  /** The words selected in the text, or the diagram part's label ("" for the whole diagram). */
+  quote: string;
+}
+
+export const REVIEW_GUIDE_QUOTE_CHARS_MAX = 2000;
+export const REVIEW_GUIDE_CHAPTER_CHARS_MAX = 300;
 
 export interface InboxReviewLive {
   key: string;
@@ -49,9 +71,33 @@ function lines(value: unknown, field: string, max: number): string[] {
   });
 }
 
+export function checkReviewGuideTarget(value: unknown, field = 'review_anchor.guide'): InboxReviewGuideTarget {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ReviewAnchorError(field, `${field}: an object.`);
+  const raw = value as Record<string, unknown>;
+  if (raw.part !== 'text' && raw.part !== 'diagram') throw new ReviewAnchorError(`${field}.part`, `${field}.part: "text" or "diagram".`);
+  const index = raw.chapter_index;
+  if (index !== undefined && (!Number.isSafeInteger(index) || (index as number) < 0)) {
+    throw new ReviewAnchorError(`${field}.chapter_index`, `${field}.chapter_index: the chapter's 0-based place, or absent for the overview.`);
+  }
+  const quote = raw.quote;
+  if (typeof quote !== 'string') throw new ReviewAnchorError(`${field}.quote`, `${field}.quote: the words commented on, or the diagram part's label.`);
+  if (raw.part === 'text' && !quote.trim()) throw new ReviewAnchorError(`${field}.quote`, `${field}.quote: the words selected in the guide's text.`);
+  const chapter = typeof raw.chapter === 'string' ? raw.chapter.replace(/\s+/g, ' ').trim().slice(0, REVIEW_GUIDE_CHAPTER_CHARS_MAX) : '';
+  return {
+    part: raw.part,
+    ...(index !== undefined ? { chapter_index: index as number } : {}),
+    ...(index !== undefined && chapter ? { chapter } : {}),
+    quote: quote.trim().slice(0, REVIEW_GUIDE_QUOTE_CHARS_MAX),
+  };
+}
+
 export function checkReviewAnchor(value: unknown, field = 'review_anchor'): InboxReviewAnchor {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ReviewAnchorError(field, `${field}: an object.`);
   const raw = value as Record<string, unknown>;
+  if (raw.guide !== undefined) {
+    const guide = checkReviewGuideTarget(raw.guide, `${field}.guide`);
+    return { file: '', side: 'new', line_start: 0, line_end: 0, code: [], guide };
+  }
   const file = raw.file;
   if (typeof file !== 'string' || !file.trim() || file.length > REVIEW_ANCHOR_FILE_CHARS_MAX || CONTROL.test(file)) {
     throw new ReviewAnchorError(`${field}.file`, `${field}.file: the file's path as the diff names it.`);
@@ -105,7 +151,26 @@ function fenceFor(code: readonly string[]): string {
   return '`'.repeat(longest + 1);
 }
 
+function quoted(text: string, max = 160): string {
+  const one = text.replace(/\s+/g, ' ').trim();
+  return `"${one.length > max ? `${one.slice(0, max - 1)}…` : one}"`;
+}
+
+/** Where on the guide a guide anchor points, in words: the chapter by number and title, or the overview. */
+export function reviewGuideWhere(guide: InboxReviewGuideTarget): string {
+  if (guide.chapter_index === undefined) return "the guide's overview";
+  return `the guide's chapter ${guide.chapter_index + 1}${guide.chapter ? ` ${quoted(guide.chapter, 120)}` : ''}`;
+}
+
 export function reviewAnchorPlace(anchor: InboxReviewAnchor): string {
+  if (anchor.guide) {
+    const { guide } = anchor;
+    if (guide.part === 'diagram') {
+      const part = guide.quote ? `, on the part ${quoted(guide.quote)}` : ' (the whole diagram)';
+      return `the diagram of ${reviewGuideWhere(guide)}${part}`;
+    }
+    return `the text of ${reviewGuideWhere(guide)}, on the words ${quoted(guide.quote, 400)}`;
+  }
   if (anchor.line_start === 0) return `\`${anchor.file}\` (the whole file)`;
   const lines = anchor.line_start === anchor.line_end ? `line ${anchor.line_start}` : `lines ${anchor.line_start}-${anchor.line_end}`;
   const at = anchor.head ? `, at ${anchor.head.slice(0, 7)}` : '';
@@ -133,7 +198,7 @@ export function reviewBatchBlock(lead: { id: string }, comments: readonly { id: 
   const listed = comments.filter((c) => c.review_anchor && typeof c.review_anchor.file === 'string' && Array.isArray(c.review_anchor.code));
   if (listed.length === 0) return '';
   const count = listed.length === 1 ? '1 comment' : `${listed.length} comments`;
-  const head = `(A code review of ${count}. Answer each comment with reply_to its id, so the answer lands on its lines; answer the review as a whole with reply_to ${lead.id}.)`;
+  const head = `(A code review of ${count}. Answer each comment with reply_to its id, so the answer lands on its lines (or its words of the guide); answer the review as a whole with reply_to ${lead.id}.)`;
   const items = listed.map((comment) => `Comment ${comment.id} on ${reviewAnchorPlace(comment.review_anchor!)}:${codeBlock(comment.review_anchor!)}\n${comment.body.trim()}`);
   return [head, ...items].join('\n\n');
 }
@@ -148,6 +213,7 @@ export interface ReviewThreadNow {
 
 export function reviewAnchorNow(anchor: InboxReviewAnchor, now: SideLines | undefined): ReviewThreadNow {
   const { line_start: start, line_end: end } = anchor;
+  if (anchor.guide) return { place: 'here', line_start: 0, line_end: 0 };
   if (start === 0) return { place: 'here', line_start: 0, line_end: 0 };
   if (anchor.code.length !== end - start + 1) return { place: 'unknown', line_start: start, line_end: end };
   const before = new Map<number, string>();

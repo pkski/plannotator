@@ -4,6 +4,11 @@ import { inboxUrl } from '../inboxUrl';
 import type { InboxReviewAnchor } from '@plannotator/core/review-threads';
 
 export function reviewAnchorWhere(anchor: InboxReviewAnchor): string {
+  if (anchor.guide) {
+    const { guide } = anchor;
+    const where = guide.chapter_index === undefined ? 'Guide overview' : `Guide chapter ${guide.chapter_index + 1}${guide.chapter ? `: ${guide.chapter}` : ''}`;
+    return guide.part === 'diagram' ? `${where}, diagram${guide.quote ? ` (${guide.quote})` : ''}` : where;
+  }
   if (anchor.line_start === 0) return `${anchor.file}, the whole file`;
   const lines = anchor.line_start === anchor.line_end ? `line ${anchor.line_start}` : `lines ${anchor.line_start}–${anchor.line_end}`;
   return `${anchor.file} ${lines}${anchor.side === 'old' ? ', removed' : ''}`;
@@ -17,6 +22,7 @@ export function ReviewAnchorLine({ anchor, resolved }: { anchor: InboxReviewAnch
         {resolved && <span className="ib-ranchor-state">· Resolved</span>}
       </div>
       {anchor.code.length > 0 && <pre className="ib-ranchor-code">{anchor.code.join('\n')}</pre>}
+      {anchor.guide?.part === 'text' && <blockquote className="ib-ranchor-code" data-review-anchor-quote="">{anchor.guide.quote}</blockquote>}
     </div>
   );
 }

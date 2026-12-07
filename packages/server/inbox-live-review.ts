@@ -19,8 +19,10 @@ interface Comment {
   words: string;
 }
 
-export function reviewLeadWords(count: number): string {
-  return count === 1 ? "1 comment on the code." : `${count} comments on the code.`;
+export function reviewLeadWords(count: number, onGuide = 0): string {
+  // On the code, on the guide (its text or diagrams), or both: the lead says which.
+  const what = onGuide === 0 ? "the code" : onGuide === count ? "the guide" : "the code and the guide";
+  return count === 1 ? `1 comment on ${what}.` : `${count} comments on ${what}.`;
 }
 
 function checked<T>(read: () => T): T {
@@ -102,7 +104,7 @@ export function createInboxLiveReview(options: {
       const start = (named: Record<string, unknown>) =>
         store.startPersonThread({
           project_id: project.id,
-          body: single ? single.words : words || reviewLeadWords(comments.length),
+          body: single ? single.words : words || reviewLeadWords(comments.length, comments.filter((c) => c.anchor.guide).length),
           to: { host: target.host, session: target.session },
           idempotency_key: `${key}:root`,
           ...named,
@@ -135,7 +137,7 @@ export function createInboxLiveReview(options: {
     }
     written.push(
       store.sendReply(replyTo, {
-        words: words || reviewLeadWords(comments.length),
+        words: words || reviewLeadWords(comments.length, comments.filter((c) => c.anchor.guide).length),
         idempotency_key: `${key}:lead`,
         review_batch: { id: batch ?? `rb_${key}`, lead: true },
         ...(tags && tags.length > 0 ? { tags } : {}),

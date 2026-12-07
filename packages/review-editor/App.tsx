@@ -118,6 +118,7 @@ import { callTreeHunkTargets as callTreeHunkTargetsFor, type CallTreeHunkTarget 
 import { CallTreeHunkEntry } from './components/callTree/CallTreeHunkEntry';
 import { selectionForCallFlowNode } from './components/CallFlowTreeView';
 import type { HostLineNote } from './components/hostLineNotes';
+import { LiveGuideThreadsContext } from './live/guideThreads';
 import { useLiveReview } from './live/useLiveReview';
 import {
   shouldHandleReviewSearchShortcut,
@@ -3595,7 +3596,8 @@ const ReviewApp: React.FC = () => {
   }, [handleScrollToAILines]);
   const dropSentComments = useCallback((ids: readonly string[]) => ids.forEach((id) => handleDeleteAnnotation(id)), [handleDeleteAnnotation]);
   const restoreTakenComments = useCallback((back: CodeAnnotation[]) => setAnnotations((current) => [...current, ...back.filter((c) => !current.some((a) => a.id === c.id))]), []);
-  const liveReview = useLiveReview({ files, annotations, dropAnnotations: prMetadata ? null : dropSentComments, restoreAnnotations: restoreTakenComments, revealLines: revealLiveLines, openTab: reviewSidebar.open, pr: livePR });
+  const revealLiveGuide = useCallback(() => setGuideOpen(true), []);
+  const liveReview = useLiveReview({ files, annotations, dropAnnotations: prMetadata ? null : dropSentComments, restoreAnnotations: restoreTakenComments, revealLines: revealLiveLines, revealGuide: revealLiveGuide, openTab: reviewSidebar.open, pr: livePR });
   const sidebarExtraTabs = useMemo(
     () => [...(liveReview.tab ? [liveReview.tab] : []), ...(referencesTab ? [referencesTab] : [])],
     [liveReview.tab, referencesTab],
@@ -6692,6 +6694,7 @@ const ReviewApp: React.FC = () => {
               inert={guideParked || isCompactTransientSurfaceOpen || undefined}
               aria-hidden={guideParked || isCompactTransientSurfaceOpen || undefined}
             >
+              <LiveGuideThreadsContext.Provider value={liveReview.guideThreads}>
               <GuideScreen
                 away={guideParked}
                 activeGuideJobId={activeGuideJobId}
@@ -6709,6 +6712,7 @@ const ReviewApp: React.FC = () => {
                 onShowGlobalComment={handleShowGlobalComment}
                 barSlot={guideBarSlot}
               />
+              </LiveGuideThreadsContext.Provider>
             </div>
           )}
 

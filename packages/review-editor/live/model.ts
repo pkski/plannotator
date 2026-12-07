@@ -1,5 +1,6 @@
 import { newSideLines, oldSideLines } from '@plannotator/core/line-anchor';
-import { reviewAnchorNow, reviewConversations, REVIEW_ANCHOR_CODE_LINES_MAX, type InboxReviewAnchor, type ReviewConversation, type ReviewThreadNow } from '@plannotator/core/review-threads';
+import { reviewAnchorNow, reviewConversations, REVIEW_ANCHOR_CODE_LINES_MAX, type InboxReviewAnchor, type InboxReviewGuideTarget, type ReviewConversation, type ReviewThreadNow } from '@plannotator/core/review-threads';
+import type { GuideProseAnchor } from '@plannotator/ui/types';
 import type { InboxMessage } from '@plannotator/core/inbox-types';
 import { splitInboxReplyBody } from '@plannotator/core/inbox-questions';
 
@@ -30,6 +31,8 @@ export interface PlacedThread {
   conversation: ReviewConversation<LiveMessage>;
   now: ReviewThreadNow;
   inDiff: boolean;
+  /** A thread on the guide (its text or a diagram), not on a diff line: drawn in the guide, never posted to a forge. */
+  guide: InboxReviewGuideTarget | null;
 }
 
 export interface CommentLike {
@@ -38,6 +41,22 @@ export interface CommentLike {
   lineEnd: number;
   side: 'old' | 'new';
   scope?: 'line' | 'file' | 'general';
+  /** A comment on the guide's text or diagram (a `scope: 'general'` comment that carries it). */
+  guideProse?: GuideProseAnchor;
+}
+
+/** The guide target a comment on the guide is sent with (`InboxReviewAnchor.guide`). */
+export function guideTargetOf(prose: GuideProseAnchor): InboxReviewGuideTarget {
+  return {
+    part: prose.diagram ? 'diagram' : 'text',
+    ...(prose.chapterIndex !== undefined ? { chapter_index: prose.chapterIndex, ...(prose.chapter ? { chapter: prose.chapter } : {}) } : {}),
+    quote: prose.originalText,
+  };
+}
+
+/** The same place on the guide: a text block (overview or chapter), or that block's diagram. */
+export function sameGuidePlace(a: InboxReviewGuideTarget, b: { part: 'text' | 'diagram'; chapter_index?: number }): boolean {
+  return a.part === b.part && a.chapter_index === b.chapter_index;
 }
 
 const HOST_NAMES: Record<string, string> = {
@@ -77,14 +96,17 @@ export function placeThreads(messages: readonly LiveMessage[], files: readonly {
     return lines;
   };
   return reviewConversations(messages).map((conversation) => {
+    const guide = conversation.anchor.guide ?? null;
+    if (guide) return { conversation, now: { place: 'here', line_start: 0, line_end: 0 }, inDiff: false, guide };
     const file = byPath.get(conversation.anchor.file);
-    if (!file) return { conversation, now: { place: 'unknown', line_start: conversation.anchor.line_start, line_end: conversation.anchor.line_end }, inDiff: false };
+    if (!file) return { conversation, now: { place: 'unknown', line_start: conversation.anchor.line_start, line_end: conversation.anchor.line_end }, inDiff: false, guide: null };
     const now = reviewAnchorNow(conversation.anchor, sideOf(file.patch, file.path, conversation.anchor.side));
-    return { conversation, now, inDiff: now.place !== 'unknown' || conversation.anchor.line_start === 0 };
+    return { conversation, now, inDiff: now.place !== 'unknown' || conversation.anchor.line_start === 0, guide: null };
   });
 }
 
 export function anchorOfComment(comment: CommentLike, files: readonly { path: string; patch: string }[], head: string | null = null): InboxReviewAnchor {
+  if (comment.guideProse) return { file: '', side: 'new', line_start: 0, line_end: 0, code: [], guide: guideTargetOf(comment.guideProse) };
   const file = files.find((f) => f.path === comment.filePath);
   const whole = comment.scope === 'file' || comment.lineStart <= 0;
   const start = whole ? 0 : comment.lineStart;
@@ -131,9 +153,11 @@ export function deliveryWord(message: LiveMessage, messages: readonly LiveMessag
 
 export function openThreadIds(placed: readonly PlacedThread[], fileOrder: readonly string[]): string[] {
   const rank = new Map(fileOrder.map((path, i) => [path, i]));
+  // The guide's threads first, in reading order (the overview, then each chapter), then the files' in the diff's order.
+  const rankOf = (p: PlacedThread) => (p.guide ? -1e6 + (p.guide.chapter_index ?? -1) : rank.get(p.conversation.anchor.file) ?? 1e9);
   return placed
     .filter((p) => !p.conversation.resolved)
-    .sort((a, b) => (rank.get(a.conversation.anchor.file) ?? 1e9) - (rank.get(b.conversation.anchor.file) ?? 1e9) || a.now.line_start - b.now.line_start)
+    .sort((a, b) => rankOf(a) - rankOf(b) || a.now.line_start - b.now.line_start)
     .map((p) => p.conversation.id);
 }
 
@@ -144,17 +168,26 @@ export function stepThread(order: readonly string[], current: string | null, dir
   return order[(at + direction + order.length) % order.length]!;
 }
 
+/** Where a guide thread sits, short: "Overview" or "Chapter 2", and "diagram" for a diagram's. */
+export function guidePlaceLabel(guide: InboxReviewGuideTarget): string {
+  const where = guide.chapter_index === undefined ? 'Overview' : `Chapter ${guide.chapter_index + 1}`;
+  return guide.part === 'diagram' ? `${where} diagram` : where;
+}
+
 export function threadLines(now: ReviewThreadNow): string {
   if (now.line_start === 0) return 'whole file';
   return now.line_start === now.line_end ? `line ${now.line_start}` : `lines ${now.line_start}–${now.line_end}`;
 }
 
 export function unsentComments<C extends CommentLike & { text?: string }>(comments: readonly C[], placed: readonly PlacedThread[]): C[] {
+  const guideKey = (g: InboxReviewGuideTarget, text: string) => JSON.stringify(['guide', g.part, g.chapter_index ?? null, g.quote.trim(), text]);
   const sent = new Set(placed.map(({ conversation }) => {
     const first = conversation.messages[0];
+    if (conversation.anchor.guide) return guideKey(conversation.anchor.guide, first ? liveWords(first).trim() : '');
     return JSON.stringify([conversation.anchor.file, conversation.anchor.side, conversation.anchor.line_start, conversation.anchor.line_end, first?.body.trim() ?? '']);
   }));
   return comments.filter((c) => {
+    if (c.guideProse) return !!c.text?.trim() && !sent.has(guideKey(guideTargetOf(c.guideProse), c.text.trim()));
     if ((c.scope ?? 'line') === 'general' || !c.filePath || !c.text?.trim()) return false;
     const whole = c.scope === 'file' || c.lineStart <= 0;
     const key = JSON.stringify([c.filePath, c.side, whole ? 0 : c.lineStart, whole ? 0 : Math.max(c.lineEnd, c.lineStart), c.text.trim()]);
@@ -162,9 +195,19 @@ export function unsentComments<C extends CommentLike & { text?: string }>(commen
   });
 }
 
-export function commentOfMessage(message: LiveMessage): { filePath: string; lineStart: number; lineEnd: number; side: 'old' | 'new'; scope: 'line' | 'file'; text: string } | null {
+export function commentOfMessage(message: LiveMessage): { filePath: string; lineStart: number; lineEnd: number; side: 'old' | 'new'; scope: 'line' | 'file' | 'general'; text: string; guideProse?: GuideProseAnchor } | null {
   const anchor = message.review_anchor;
   if (!anchor) return null;
+  if (anchor.guide) {
+    const { guide } = anchor;
+    const guideProse: GuideProseAnchor = {
+      originalText: guide.quote,
+      ...(guide.chapter_index !== undefined ? { chapterIndex: guide.chapter_index, ...(guide.chapter ? { chapter: guide.chapter } : {}) } : {}),
+    };
+    // A diagram comment taken back comes back on the whole diagram: the Inbox keeps the part's label, not the drawing's own anchor.
+    const diagram = guide.part === 'diagram' ? { diagram: { v: 1 as const, family: 'other' as const, kind: 'diagram' as const, label: guide.quote, sourceLine: null } } : {};
+    return { filePath: '', lineStart: 0, lineEnd: 0, side: 'new', scope: 'general', text: liveWords(message), guideProse: { ...guideProse, ...diagram } };
+  }
   const whole = anchor.line_start === 0;
   // Sent again, the Inbox writes its still-open sentence once more: the comment comes back without it.
   return { filePath: anchor.file, lineStart: anchor.line_start, lineEnd: anchor.line_end, side: anchor.side, scope: whole ? 'file' : 'line', text: liveWords(message) };

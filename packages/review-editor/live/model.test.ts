@@ -144,3 +144,36 @@ describe('a comment taken back', () => {
     expect(commentOfMessage(msg({ body: `Use a RangeError here.\n\n${stillOpen}`, review_anchor: anchor }))?.text).toBe('Use a RangeError here.');
   });
 });
+
+describe('a comment on the guide becomes a live thread like a line comment', () => {
+  const words = { originalText: 'retries three times', chapterIndex: 1, chapter: 'The retry loop' };
+  const part = { originalText: 'Validate order', chapterIndex: 0, chapter: 'Flow', diagram: { v: 1 as const, family: 'flowchart' as const, kind: 'node' as const, id: 'B', label: 'Validate order', sourceLine: [3, 3] as const } };
+
+  test('its anchor names the guide place, never a file or lines', () => {
+    expect(anchorOfComment({ filePath: '', lineStart: 0, lineEnd: 0, side: 'new', scope: 'general', guideProse: words }, files)).toEqual({
+      file: '', side: 'new', line_start: 0, line_end: 0, code: [], guide: { part: 'text', chapter_index: 1, chapter: 'The retry loop', quote: 'retries three times' },
+    });
+    expect(anchorOfComment({ filePath: '', lineStart: 0, lineEnd: 0, side: 'new', scope: 'general', guideProse: part }, files).guide).toEqual({ part: 'diagram', chapter_index: 0, chapter: 'Flow', quote: 'Validate order' });
+  });
+
+  test('its thread is placed on the guide: not in the diff, never posted to the forge, listed before the files', () => {
+    const guideRoot = msg({ id: 'g1', body: 'Why three?', created_at: at(1), review_anchor: { file: '', side: 'new', line_start: 0, line_end: 0, code: [], guide: { part: 'text', chapter_index: 1, quote: 'retries three times' } } });
+    const lineRoot = msg({ id: 'l1', body: 'RangeError?', created_at: at(2), review_anchor: anchorOfComment({ filePath: 'src/billing.ts', lineStart: 4, lineEnd: 4, side: 'new' }, files) });
+    const answer = msg({ id: 'a1', reply_to: 'g1', author: { kind: 'agent', host: 'claude-code' } as InboxMessage['author'], body: 'The API allows three.', created_at: at(3) });
+    const placed = placeThreads([guideRoot, lineRoot, answer], files);
+    const guide = placed.find((p) => p.conversation.id === 'g1')!;
+    expect(guide.guide).toEqual({ part: 'text', chapter_index: 1, quote: 'retries three times' });
+    expect(guide.inDiff).toBe(false);
+    expect(guide.conversation.messages.map((m) => m.id)).toEqual(['g1', 'a1']);
+    expect(placed.find((p) => p.conversation.id === 'l1')!.guide).toBeNull();
+    expect(openThreadIds(placed, ['src/billing.ts'])).toEqual(['g1', 'l1']);
+  });
+
+  test('sent, it is no longer listed as not sent; taken back, it comes back on the guide', () => {
+    const comment = { id: 'c', type: 'comment' as const, createdAt: 0, filePath: '', lineStart: 0, lineEnd: 0, side: 'new' as const, scope: 'general' as const, text: 'Why three?', guideProse: words };
+    expect(unsentComments([comment], [])).toEqual([comment]);
+    const root = msg({ id: 'g1', body: 'Why three?', review_anchor: anchorOfComment(comment, files) });
+    expect(unsentComments([comment], placeThreads([root], files))).toEqual([]);
+    expect(commentOfMessage(root)).toEqual({ filePath: '', lineStart: 0, lineEnd: 0, side: 'new', scope: 'general', text: 'Why three?', guideProse: { originalText: 'retries three times', chapterIndex: 1, chapter: 'The retry loop' } });
+  });
+});

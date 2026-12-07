@@ -492,6 +492,11 @@ export interface GuideProseAnchor {
   /** web-highlighter positions; when they no longer lead to the words, the guide re-anchors by text. */
   startMeta?: AnnotationTextMeta;
   endMeta?: AnnotationTextMeta;
+  /**
+   * The comment is on the chapter's diagram (or the overview's, without `chapterIndex`), not on its text: the part
+   * it was made on (`originalText` is the part's label, "" for the whole diagram). Additive.
+   */
+  diagram?: DiagramAnchor;
 }
 
 /** Token-level metadata passed from selection to annotation creation. */

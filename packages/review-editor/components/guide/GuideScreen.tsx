@@ -16,6 +16,7 @@ import { GuideView } from '@plannotator/guide-viewer/GuideView';
 import { ReviewGuideHost } from './ReviewGuideHost';
 import { GuideGlobalCommentPopover } from './GuideGlobalCommentPopover';
 import { useGuideProseRenderer } from './GuideProseComments';
+import type { GuideDiagramComments } from './overviewDiagram';
 import type { GuideGlobalComment, GuideGlobalComments } from '@plannotator/guide-viewer/host';
 import type { CodeAnnotation } from '@plannotator/ui/types';
 import type { GuideProseComment } from '../../reviewDecision';
@@ -295,6 +296,19 @@ function ActiveGuide({
   );
   // Words selected in the overview's or a chapter's text: global comments that carry the quote.
   const renderProse = useGuideProseRenderer(generalAnnotations, onAddGlobalComment, onShowGlobalComment, state.selectedAnnotationId);
+  // A diagram's parts take the same comments: global comments that carry the part (`guideProse.diagram`).
+  const guideSections = guide?.sections;
+  const chapterTitle = useCallback((index: number) => guideSections?.[index]?.title, [guideSections]);
+  const diagramComments = useMemo<GuideDiagramComments>(
+    () => ({
+      annotations: generalAnnotations,
+      ...(onAddGlobalComment ? { onAdd: onAddGlobalComment } : {}),
+      chapterTitle,
+      selectedId: state.selectedAnnotationId,
+      ...(onShowGlobalComment ? { onSelect: onShowGlobalComment } : {}),
+    }),
+    [generalAnnotations, onAddGlobalComment, chapterTitle, state.selectedAnnotationId, onShowGlobalComment],
+  );
   // Ticking a section "Reviewed" also marks its files viewed (#1786) once every
   // chapter that shows a file is ticked; un-ticking leaves viewed marks alone.
   // See filesViewedByTickingSection for the rule.
@@ -493,7 +507,7 @@ function ActiveGuide({
     <div className="w-full [overflow-anchor:none]">
       {failureStrip}
       {barSlot && createPortal(<GuideDiffControls collapseAll={collapseAll} onCollapseAll={() => setCollapseAll(nextGuideCollapseAll)} />, barSlot)}
-      <ReviewGuideHost globalComments={globalComments} renderProse={renderProse} collapseAll={collapseAll ?? undefined} away={away}>
+      <ReviewGuideHost globalComments={globalComments} renderProse={renderProse} collapseAll={collapseAll ?? undefined} away={away} diagramComments={diagramComments}>
         <GuideView
           guide={guide}
           reviewed={reviewed}

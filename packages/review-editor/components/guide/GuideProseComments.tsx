@@ -7,6 +7,8 @@ import { CommentPopover, restoreCommentDraft } from '@plannotator/ui/components/
 import { useAnnotationHighlighter } from '@plannotator/ui/hooks/useAnnotationHighlighter';
 import type { GuideHostValue, GuideProseWhere } from '@plannotator/guide-viewer/host';
 import type { GuideProseComment } from '../../reviewDecision';
+import { LiveGuideThreads } from '../../live/guideThreads';
+import { holdCommentTags, tagsFromIds, useLiveCommentSource } from '../../live/commentTags';
 
 type AddProseComment = (text: string, prose: GuideProseComment) => boolean | void;
 
@@ -28,6 +30,7 @@ function toHighlighterAnnotation(ann: CodeAnnotation, anchor: GuideProseAnchor):
 
 /** True when `anchor` points into the block of prose at `where` (chapters by place, never by title: two may share one). */
 function isAt(anchor: GuideProseAnchor, where: GuideProseWhere): boolean {
+  if (anchor.diagram) return false;
   return where.kind === 'overview' ? anchor.chapterIndex === undefined : anchor.chapterIndex === where.index;
 }
 
@@ -98,6 +101,15 @@ const GuideProseComments: React.FC<{
     verifyRestoredContent: true,
   });
   removeHighlightRef.current = hook.removeHighlight;
+  // With an agent on the review, `@` in the box tags one: the comment is sent to it as a live thread when saved.
+  const liveSource = useLiveCommentSource();
+  const submit = useCallback(
+    (text: string, images?: Parameters<typeof hook.handleCommentSubmit>[1], mentions?: readonly string[]) => {
+      if (mentions && mentions.length > 0) holdCommentTags(tagsFromIds(mentions, liveSource));
+      hook.handleCommentSubmit(text, images);
+    },
+    [hook.handleCommentSubmit, liveSource], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   // Reconcile marks off the store, as AnnotatableDescription does: paint new
   // ones (idempotent) and remove the marks of deleted comments.
@@ -119,6 +131,7 @@ const GuideProseComments: React.FC<{
   return (
     <div ref={containerRef} className="contents" data-guide-prose-comments={whereKey}>
       {children}
+      <LiveGuideThreads place={placeOf(where)} />
       {popover && !away &&
         createPortal(
           <CommentPopover
@@ -128,7 +141,8 @@ const GuideProseComments: React.FC<{
             draftKey={draftKey ?? undefined}
             isGlobal={false}
             allowImages={false}
-            onSubmit={hook.handleCommentSubmit}
+            onSubmit={submit}
+            {...(liveSource ? { mentionSource: liveSource } : {})}
             onClose={hook.handleCommentClose}
           />,
           document.body,
@@ -136,6 +150,18 @@ const GuideProseComments: React.FC<{
     </div>
   );
 };
+
+function placeOf(where: GuideProseWhere) {
+  return where.kind === 'chapter' ? { part: 'text' as const, chapter_index: where.index } : { part: 'text' as const };
+}
+
+/** A block of prose that takes no comments now (a decision in flight): its live threads still show under it. */
+const GuideProseThreadsOnly: React.FC<{ where: GuideProseWhere; children: React.ReactNode }> = ({ where, children }) => (
+  <div className="contents" data-guide-prose-comments={where.kind === 'chapter' ? where.index : 'overview'}>
+    {children}
+    <LiveGuideThreads place={placeOf(where)} />
+  </div>
+);
 
 /**
  * The guide host's `renderProse` for the review app: every block of the
@@ -164,7 +190,7 @@ export function useGuideProseRenderer(
               {prose}
             </GuideProseComments>
           )
-        : undefined,
+        : (prose: React.ReactNode, where: GuideProseWhere) => <GuideProseThreadsOnly where={where}>{prose}</GuideProseThreadsOnly>,
     [annotations, onAdd, onSelect, selectedId],
   );
 }

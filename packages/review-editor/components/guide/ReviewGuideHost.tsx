@@ -4,7 +4,7 @@ import { GuideHostProvider, type GuideDiffRendererContext, type GuideGlobalComme
 import { useReviewState } from '../../dock/ReviewStateContext';
 import { AllFilesCodeView, type AllFilesCodeViewProps } from '../AllFilesCodeView';
 import { storage } from '@plannotator/ui/utils/storage';
-import { chapterDiagramRenderer, overviewDiagramRenderer } from './overviewDiagram';
+import { chapterDiagramRenderer, overviewDiagramRenderer, type GuideDiagramComments } from './overviewDiagram';
 
 /**
  * The review app's guide host: adapts ReviewState into the narrow contract the
@@ -46,7 +46,9 @@ export const ReviewGuideHost: React.FC<{
   collapseAll?: GuideHostValue['collapseAll'];
   /** Kept, hidden, while a file outside the review is shown (Go to Definition): the guide holds still until it is back. */
   away?: boolean;
-}> = ({ children, globalComments, renderProse, collapseAll, away = false }) => {
+  /** Comments on the parts of the guide's diagrams (the overview's and each chapter's). Absent: read-only diagrams. */
+  diagramComments?: GuideDiagramComments;
+}> = ({ children, globalComments, renderProse, collapseAll, away = false, diagramComments }) => {
   const state = useReviewState();
 
   // A search hit chosen while away is not revealed on return (holdGuideSearch).
@@ -107,8 +109,8 @@ export const ReviewGuideHost: React.FC<{
     [state, guideMatch],
   );
 
-  const renderOverviewDiagram = useMemo(() => overviewDiagramRenderer(state.diagramEngine), [state.diagramEngine]);
-  const renderChapterDiagram = useMemo(() => chapterDiagramRenderer(state.diagramEngine), [state.diagramEngine]);
+  const renderOverviewDiagram = useMemo(() => overviewDiagramRenderer(state.diagramEngine, diagramComments), [state.diagramEngine, diagramComments]);
+  const renderChapterDiagram = useMemo(() => chapterDiagramRenderer(state.diagramEngine, diagramComments), [state.diagramEngine, diagramComments]);
 
   const value = useMemo<GuideHostValue<InAppRendererProps>>(
     () => ({

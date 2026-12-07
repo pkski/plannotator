@@ -20,7 +20,7 @@
  * Type-only for the engine side; this module imports nothing at runtime.
  */
 import type { ComponentType } from 'react';
-import type { Block } from '@plannotator/ui/types';
+import type { Annotation, Block } from '@plannotator/ui/types';
 
 /** Where the page puts the host before importing the engine. */
 export const DIAGRAM_ENGINE_HOST_KEY = '__plannotatorDiagramEngineHost';
@@ -76,6 +76,17 @@ export type DiagramEngineKind = 'mermaid' | 'graphviz';
 export interface DiagramFenceProps {
   kind: DiagramEngineKind;
   block: Block;
+  /**
+   * Opt-in: the diagram takes comments on its parts (a guide's diagram in code review). `annotations` are the ones on
+   * this fence (`diagramAnchor` + its `blockId`); a part's comment leaves through `onAddAnnotation`. Absent: read-only,
+   * as before. Additive within API version 1: an older engine ignores it and draws read-only.
+   */
+  comments?: {
+    annotations: readonly Annotation[];
+    onAddAnnotation: (annotation: Annotation) => void;
+    selectedAnnotationId?: string | null;
+    onSelectAnnotation?: (id: string | null) => void;
+  };
 }
 
 /** What the engine module exports. */

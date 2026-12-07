@@ -166,3 +166,24 @@ test("Take back: a comment not yet with its agent comes back, a review sent all 
   expect(reviewConversations((await w.read()).messages).map((c) => c.anchor.line_start)).toEqual([2]);
   expect((await w.poll("ses-pi", "pi")).map((c) => c.id)).not.toContain(bulk.sent[2]);
 });
+
+test("a comment on the guide's words or a diagram part wakes the agent with that place, and its answer threads on it", async () => {
+  const w = await world();
+  const words = { file: "", side: "new", line_start: 0, line_end: 0, code: [], guide: { part: "text", chapter_index: 1, chapter: "The retry loop", quote: "retries three times" } };
+  const part = { guide: { part: "diagram", chapter_index: 0, chapter: "Flow", quote: "Validate order" } };
+  const sent = await w.send({ to: { host: "claude-code", session: "ses-cc" }, comments: [{ anchor: words, words: "Why three?" }, { anchor: part, words: "Validate before or after the charge?" }], idempotency_key: "g1" });
+  const [wordsId, partId] = sent.sent.slice(-2) as [string, string];
+  const commands = await w.poll("ses-cc", "claude-code");
+  const body = commands.map((c) => c.body).join("\n");
+  expect(body).toContain(`Comment ${wordsId} on the text of the guide's chapter 2 "The retry loop", on the words "retries three times":\nWhy three?`);
+  expect(body).toContain(`Comment ${partId} on the diagram of the guide's chapter 1 "Flow", on the part "Validate order":\nValidate before or after the charge?`);
+  for (const command of commands) await w.deliver("ses-cc", "claude-code", command.id);
+
+  await w.agentReply("ses-cc", "claude-code", partId, "Before: the diagram now says so.");
+  const conversations = reviewConversations((await w.read()).messages);
+  const onPart = conversations.find((c) => c.id === partId)!;
+  expect(onPart.anchor).toEqual({ file: "", side: "new", line_start: 0, line_end: 0, code: [], guide: { part: "diagram", chapter_index: 0, chapter: "Flow", quote: "Validate order" } });
+  expect(onPart.messages.map((m) => m.body)).toEqual(["Validate before or after the charge?", "Before: the diagram now says so."]);
+  expect(conversations.find((c) => c.id === wordsId)!.anchor.guide?.quote).toBe("retries three times");
+  expect(await w.readThread(sent.thread!.id, "ses-cc")).toContain(`the diagram of the guide's chapter 1 "Flow", on the part "Validate order"`);
+});

@@ -12,6 +12,7 @@ import { PRThreadCard, prThreadPlace } from './PRThreadCard';
 import type { PRReviewThread } from '@plannotator/shared/pr-types';
 import { liveMentionSource } from './LiveComposer';
 import { setLiveCommentSource, takeCommentTags } from './commentTags';
+import { liveGuideThreadDomId, type LiveGuideThreadsValue } from './guideThreads';
 
 export const LIVE_TAB_ID = 'threads';
 
@@ -37,8 +38,10 @@ export function useLiveReview(input: {
   restoreAnnotations?: (comments: CodeAnnotation[]) => void;
   revealLines: (filePath: string, start: number, end: number, side: 'old' | 'new') => void;
   openTab: (id: string) => void;
+  /** Show the guide (a thread on its text or a diagram was chosen in the Threads tab); the thread is scrolled to after. */
+  revealGuide?: () => void;
   pr?: { forge: string; platform: ReviewPlatform; threads: readonly PRReviewThread[] | null; load: () => void } | null;
-}): { notes: readonly HostLineNote[]; tab: ReviewSidebarExtraTab | null; overlay: ReactNode } {
+}): { notes: readonly HostLineNote[]; tab: ReviewSidebarExtraTab | null; overlay: ReactNode; guideThreads: LiveGuideThreadsValue | null } {
   const [state, setState] = useState<LiveState | null>(null);
   const [agents, setAgents] = useState<readonly LiveAgent[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +94,7 @@ export function useLiveReview(input: {
       const others = fresh && tags[0] ? tags.slice(1) : tags;
       await liveApi
         .send({
-          comments: comments.map((c) => ({ anchor: anchorOfComment({ filePath: c.filePath, lineStart: c.lineStart, lineEnd: c.lineEnd, side: c.side, scope: c.scope }, input.files), words: c.text })),
+          comments: comments.map((c) => ({ anchor: anchorOfComment({ filePath: c.filePath, lineStart: c.lineStart, lineEnd: c.lineEnd, side: c.side, scope: c.scope, ...(c.guideProse ? { guideProse: c.guideProse } : {}) }, input.files), words: c.text })),
           ...(words.trim() ? { words: words.trim() } : {}),
           ...(to ? { to } : {}),
           ...(others.length > 0 ? { tags: others } : {}),
@@ -125,10 +128,22 @@ export function useLiveReview(input: {
   const reveal = useCallback(
     (thread: PlacedThread) => {
       setFocused(thread.conversation.id);
+      if (thread.guide) {
+        input.revealGuide?.();
+        // The guide may have to open (and a folded chapter stays folded): try again while it draws.
+        let tries = 0;
+        const find = () => {
+          const element = document.getElementById(liveGuideThreadDomId(thread.conversation.id));
+          if (element) element.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          else if (++tries < 10) window.setTimeout(find, 100);
+        };
+        find();
+        return;
+      }
       const anchor = thread.conversation.anchor;
       input.revealLines(anchor.file, Math.max(1, thread.now.line_start), Math.max(1, thread.now.line_end), anchor.side);
     },
-    [input.revealLines],
+    [input.revealLines, input.revealGuide],
   );
 
   const takeBack = useCallback(
@@ -226,12 +241,18 @@ export function useLiveReview(input: {
     const before = known.current;
     known.current = ids;
     if (!before) return;
-    const added = input.annotations.filter((a) => !before.has(a.id) && (a.scope ?? 'line') !== 'general' && a.filePath && a.text?.trim());
+    const added = input.annotations.filter((a) => !before.has(a.id) && a.text?.trim() && (a.guideProse || ((a.scope ?? 'line') !== 'general' && a.filePath)));
     if (added.length !== 1) return;
     const tags = takeCommentTags();
     if (tags) void actionsRef.current.sendComments(added, '', tags).catch(() => {});
   }, [input.annotations]);
 
   const overlay = ended && state?.thread_url ? <LiveEndedBar threadUrl={state.thread_url} /> : null;
-  return { notes, tab, overlay };
+  const guidePlaced = useMemo(() => placed.filter((p) => p.guide), [placed]);
+  const guideThreads = useMemo<LiveGuideThreadsValue | null>(
+    () => (state?.inbox && guidePlaced.length > 0 ? { threads: guidePlaced, messages: state.messages, actions: actionsRef } : null),
+    // agents and posted: the cards read the actions ref, so they draw again when what it holds changes.
+    [state, guidePlaced, agents.length, posted], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  return { notes, tab, overlay, guideThreads };
 }

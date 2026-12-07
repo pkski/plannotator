@@ -3,19 +3,28 @@ import type { CodeAnnotation } from '@plannotator/ui/types';
 import type { LiveReviewActions } from './useLiveReview';
 import { LiveComposer } from './LiveComposer';
 import type { PRReviewThread } from '@plannotator/shared/pr-types';
-import { agentLabel, authorName, threadLines, type PlacedThread } from './model';
+import { agentLabel, authorName, guidePlaceLabel, threadLines, type PlacedThread } from './model';
 import { prThreadPlace } from './PRThreadCard';
 import { LiveAuthorMark } from './LiveMark';
 
 const short = (path: string) => path.split('/').pop() ?? path;
 const ICON = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40';
 
-function UnsentRow({ comment, onSend }: { comment: CodeAnnotation; onSend: () => void }) {
+function unsentPlace(comment: CodeAnnotation): string {
+  const prose = comment.guideProse;
+  if (prose) {
+    const where = prose.chapterIndex === undefined ? 'Overview' : `Chapter ${prose.chapterIndex + 1}`;
+    return prose.diagram ? `${where} diagram${prose.originalText ? `: ${prose.originalText}` : ''}` : `${where}: “${prose.originalText}”`;
+  }
   const lines = comment.scope === 'file' || comment.lineStart <= 0 ? 'file' : comment.lineStart === comment.lineEnd ? `${comment.lineStart}` : `${comment.lineStart}–${comment.lineEnd}`;
+  return `${short(comment.filePath)}:${lines}`;
+}
+
+function UnsentRow({ comment, onSend }: { comment: CodeAnnotation; onSend: () => void }) {
   return (
     <li className="flex items-start gap-2 px-3 py-1.5" data-live-unsent={comment.id}>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[12px] text-muted-foreground" title={comment.filePath}>{short(comment.filePath)}:{lines}</div>
+        <div className="truncate text-[12px] text-muted-foreground" title={comment.guideProse ? undefined : comment.filePath}>{unsentPlace(comment)}</div>
         <div className="line-clamp-2 text-[13px] leading-5 text-foreground">{comment.text}</div>
       </div>
       <button type="button" className="h-7 shrink-0 rounded px-2 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground" onClick={onSend}>
@@ -29,6 +38,7 @@ function ThreadRow({ thread, focused, posted, onOpen }: { thread: PlacedThread; 
   const { conversation, now } = thread;
   const last = conversation.messages[conversation.messages.length - 1]!;
   const state = conversation.resolved ? 'Resolved' : now.place === 'changed' ? 'Code changed' : now.place === 'unknown' ? 'Not in this diff' : null;
+  const guide = thread.guide;
   return (
     <li>
       <button
@@ -39,8 +49,14 @@ function ThreadRow({ thread, focused, posted, onOpen }: { thread: PlacedThread; 
         className={`flex w-full flex-col gap-0.5 px-3 py-1.5 text-left hover:bg-muted ${focused ? 'bg-muted' : ''}`}
       >
         <span className="flex gap-1.5 text-[12px] text-muted-foreground">
-          <span className="truncate" title={conversation.anchor.file}>{short(conversation.anchor.file)}</span>
-          <span>{threadLines(now)}</span>
+          {guide ? (
+            <span className="truncate" title={guide.chapter ?? undefined} data-live-row-guide>{guidePlaceLabel(guide)}{guide.quote ? ` · “${guide.quote}”` : ''}</span>
+          ) : (
+            <>
+              <span className="truncate" title={conversation.anchor.file}>{short(conversation.anchor.file)}</span>
+              <span>{threadLines(now)}</span>
+            </>
+          )}
           {state ? <span>· {state}</span> : null}
           {posted ? <span>· On the forge</span> : null}
         </span>
@@ -129,17 +145,23 @@ export function LiveThreadsTab(props: {
       {props.pr ? <PRThreadsSection pr={props.pr} onOpen={(path, line, side) => actions.revealLines(path, line, side)} /> : null}
       {props.placed.length === 0 && props.unsent.length === 0 ? (
         <p className="px-3 py-3 text-[12px] leading-5 text-muted-foreground">
-          Comments you send to an agent become threads here. Write a comment on a line, then send it from this tab.
+          Comments you send to an agent become threads here. Write a comment on a line, or on the guide's text or a diagram, then send it from this tab.
         </p>
       ) : (
         <ul className="py-1">
-          {[...props.placed].sort((a, b) => a.conversation.anchor.file.localeCompare(b.conversation.anchor.file) || a.now.line_start - b.now.line_start).map((thread) => (
+          {[...props.placed].sort((a, b) => guideRank(a) - guideRank(b) || a.conversation.anchor.file.localeCompare(b.conversation.anchor.file) || a.now.line_start - b.now.line_start).map((thread) => (
             <ThreadRow key={thread.conversation.id} thread={thread} focused={props.focused === thread.conversation.id} posted={actions.posted.has(thread.conversation.id)} onOpen={() => actions.reveal(thread)} />
           ))}
         </ul>
       )}
     </div>
   );
+}
+
+/** The guide's threads first, in reading order (the overview, then each chapter, text before diagram); then the files'. */
+function guideRank(thread: PlacedThread): number {
+  if (!thread.guide) return 1e9;
+  return ((thread.guide.chapter_index ?? -1) + 1) * 2 + (thread.guide.part === 'diagram' ? 1 : 0);
 }
 
 function PRThreadsSection({ pr, onOpen }: { pr: { forge: string; threads: readonly PRReviewThread[] | null; load: () => void }; onOpen: (path: string, line: number, side: 'old' | 'new') => void }) {
